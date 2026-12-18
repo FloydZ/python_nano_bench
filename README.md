@@ -1,23 +1,32 @@
 # python_nano_bench
 
-A Python wrapper around [nanoBench](https://github.com/andreas-abel/nanoBench) for measuring CPU performance metrics.
+[![CI](https://github.com/FloydZ/python_nano_bench/actions/workflows/ci.yml/badge.svg)](https://github.com/FloydZ/python_nano_bench/actions/workflows/ci.yml)
+
+A Python wrapper around [nanoBench](https://github.com/andreas-abel/nanoBench) for measuring CPU performance metrics,
+plus a wrapper around [llvm-exegesis](https://llvm.org/docs/CommandGuide/llvm-exegesis.html).
+
+## Requirements
+
+- Linux on x86-64, Python >= 3.10
+- root privileges and `msr-tools` (`rdmsr`) to run nanoBench
+- `as` and `objcopy` (binutils)
+- optional: `llvm-exegesis` for the `Exegesis` wrapper
 
 ## Installation
 
 ### Automatic
 ```bash
-pip install https://github.com/FloydZ/python_nano_bench
+pip install git+https://github.com/FloydZ/python_nano_bench
 ```
 
 ### Manual
 ```bash
 git clone --recursive https://github.com/FloydZ/python_nano_bench
 cd python_nano_bench
-./build.sh
+pip install -e '.[dev]'   # also runs ./build.sh, which patches and builds nanoBench
 ```
 
-The `./build.sh` command generates the needed executables.
-In the case of `nixos` you can simply run `nix-shell`
+On NixOS you can simply run `nix-shell`.
 
 ## Usage
 
@@ -38,8 +47,9 @@ bench.verbose().min().n_measurements(10)
 bench.constraint("rax = 4")
 bench.constraint("rbx < rax")
 
-# Run the benchmark with assembly code
-bench.run("ADD RAX, RBX; ADD RBX, RAX")
+# Run the benchmark with assembly code (needs root);
+# returns a dict mapping each performance event to its value
+results = bench.run("ADD RAX, RBX; ADD RBX, RAX")
 ```
 
 ### Using as a Library
@@ -63,7 +73,7 @@ def benchmark_instruction_sequence(instructions, constraints=None, iterations=10
         for constraint in constraints:
             bench.constraint(constraint)
     
-    # Run in kernel mode for more accurate measurements
+    # Prepare the system (rdpmc, msr module, watchdogs) and restore it afterwards
     bench.prefix()
     try:
         results = bench.run(instructions, kernel=True)
@@ -114,7 +124,8 @@ def initialize_with_custom_assembly():
 The package also provides a CLI for running benchmarks directly from the command line:
 
 ```bash
-python -m python_nano_bench.cli --asm "ADD RAX, RBX; ADD RBX, RAX" --verbose --min --constraint "rax = 4" --constraint "rbx < rax"
+python-nano-bench --asm "ADD RAX, RBX; ADD RBX, RAX" --verbose --min --constraint "rax = 4" --constraint "rbx < rax"
+# or: python -m python_nano_bench.cli ...
 ```
 
 #### CLI Options
@@ -140,7 +151,22 @@ Key options:
 - `--constraint`: Register constraints (can be specified multiple times)
 - `--set-ht`: Control HyperThreading (0 to disable, 1 to enable)
 
-For a complete list of options, run `python -m python_nano_bench.cli --help`
+For a complete list of options, run `python-nano-bench --help`
+
+### llvm-exegesis
+
+```python
+from python_nano_bench.exegesis import Exegesis
+
+e = Exegesis()
+e.opcode("ADD64rr", mode="inverse_throughput")            # single LLVM opcode
+e.snippet(["add rax, rbx"], registers={"rax": 1, "rbx": 2})  # custom code
+e.all_events("latency")                                      # all opcodes (slow)
+e.analysis("benchmarks.yaml", filt="reg-only")               # cluster recorded results
+```
+
+Results are returned as the parsed `llvm-exegesis` YAML (a list of dicts).
+Use `Exegesis(dummy_counters=True)` on machines without access to performance counters.
 
 ## Register Constraints
 
@@ -163,6 +189,7 @@ python_nano_bench supports the following register constraint formats:
 ```
 
 These constraints help configure the initial state of registers before running benchmarks.
+Note: typed arrays are currently filled byte-wise, i.e. `[1u32;17]` writes the byte `1`.
 
 ## Advanced Usage
 
@@ -245,3 +272,29 @@ def benchmark_with_ht_control(assembly_code):
 ```
 
 These examples show how python_nano_bench can be used as a library for more complex performance analysis tasks.
+
+## Development
+
+```bash
+pip install -e '.[dev]'
+```
+
+### Tests
+
+```bash
+pytest                                   # all tests; nanoBench tests are skipped unless root
+pytest -m "not hardware"                 # unit tests only
+pytest tests/test_exegesis.py            # llvm-exegesis tests (skipped if not installed)
+pytest tests/test_nano_bench_cmd.py -k parse   # a single test
+sudo "$(which pytest)" -m hardware       # nanoBench integration tests (root + supported CPU)
+```
+
+### Lint
+
+```bash
+ruff check .
+pylint src/python_nano_bench --ignore=deps
+```
+
+CI (`.github/workflows/ci.yml`) runs `ruff` and `pytest` on Python 3.10-3.14.
+See [DEVELOPMENT.md](DEVELOPMENT.md) for releasing to PyPI.

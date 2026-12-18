@@ -2,7 +2,7 @@
 """ tests the constraints helper file """
 
 from python_nano_bench.constraints import parse_constrains
-from python_nano_bench.constraints import Lark, GRAMMAR, EvalTransformer, AssemblyEmitter
+from python_nano_bench.constraints import AssemblyEmitter
 
 
 def test_simple():

@@ -1,8 +1,8 @@
 with import <nixpkgs> { };
 { pkgs ? import <nixpkgs> { } }:
 let 
-  myPython = pkgs.python311;
-  pythonPackages = pkgs.python311Packages;
+  myPython = pkgs.python3;
+  pythonPackages = pkgs.python3Packages;
   pythonWithPkgs = myPython.withPackages (pythonPkgs: with pythonPkgs; [
     ipython
     pip
@@ -46,8 +46,8 @@ let
 
     # dev
     ruff
-    jetbrains.pycharm-community
-  ] ++ (lib.optionals pkgs.stdenv.isLinux ([
+    # jetbrains.pycharm-community
+  ] ++ (lib.optionals pkgs.stdenv.hostPlatform.isLinux ([
     ]));
 
   buildInputs  = with pkgs; [

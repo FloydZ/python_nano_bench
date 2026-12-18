@@ -344,7 +344,7 @@ class AssemblyEmitter:
                     value, type_suffix = init_value[1], init_value[2]
 
             # NOTE: `get_type_size` returns 8 if no type suffix is specified
-            element_size = get_type_size(type_suffix)
+            element_size = get_type_size(type_suffix)  # noqa: F841, unused: the fill loop below is byte-wise
 
             temp_reg = self.__get_free_register()
             loop_label = "initialization_label"

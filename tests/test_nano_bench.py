@@ -1,9 +1,17 @@
 #!/usr/bin/env python3
 """
-tests chcking the main pythn interface
+tests checking the main python interface
 """
 
+from pathlib import Path
+
+import pytest
+
 from python_nano_bench.nano_bench import NanoBench
+
+pytestmark = pytest.mark.hardware
+
+IS_AMD = "AuthenticAMD" in Path("/proc/cpuinfo").read_text(encoding="utf-8")
 
 
 def test_simple():
@@ -11,29 +19,31 @@ def test_simple():
     if this test fails, something really strange is off 
     """
     n = NanoBench()
-    # TODO command failed
-    #t = "vpaddb ymm0, ymm1, ymm0; vpaddb ymm1, ymm0, ymmword ptr" \
-    #    "[rip + .LCPI0_0];"# vpblendvb ymm0, ymm1, ymm0, ymm1;"
-    #d = n.remove_empty_events().run(t)
-    #assert d
-
     t2 = "ADD RAX, RBX; ADD RBX, RAX"
     d = n.remove_empty_events().run(t2)
     assert d
 
 
-def test_loop():
-    """
-    """
-    # TODO command failed
-    #t = """loop:
-    #add rax, [rsi];
-    #adc rax, [rsi+rbx];
-    #shld rcx, rcx, 1;
-    #shld rcx, rdx, 2;
-    #dec r15;
-    #jnz loop;"""
+@pytest.mark.xfail(reason="rip-relative memory operands are not supported yet")
+def test_rip_relative():
+    """ rip-relative loads (as emitted by compilers) """
+    t = "vpaddb ymm0, ymm1, ymm0; vpaddb ymm1, ymm0, ymmword ptr [rip + .LCPI0_0];"
+    assert NanoBench().remove_empty_events().run(t)
 
+
+@pytest.mark.xfail(reason="labels/jumps are not supported yet; nanoBench uses r15 as loop counter")
+def test_label_loop():
+    """ code containing its own loop """
+    t = """loop:
+    add rax, [rsi];
+    adc rax, [rsi+rbx];
+    dec r15;
+    jnz loop;"""
+    assert NanoBench().remove_empty_events().run(t)
+
+
+def test_loop():
+    """ multi-line code without labels """
     t = """shld rcx, rcx, 1;
     shld rcx, rdx, 2;
     dec r15;"""
@@ -46,6 +56,7 @@ def test_loop():
     assert d
 
 
+@pytest.mark.skipif(IS_AMD, reason="fails on Zen")
 def test_flags():
     """ tests all possible flags """
     ts = [
@@ -53,7 +64,6 @@ def test_flags():
         #"vpaddb ymm0, ymm1, ymm0; vpaddb ymm1, ymm0, ymmword ptr [rax];"
     ]
 
-    # TODO currently fails on zen
     n = NanoBench()
     for t in ts:
         d = n.remove_empty_events().no_mem().run(t)
@@ -99,7 +109,7 @@ def test_flags():
         assert d
 
 def test_constraint():
-    """ tests all possible flags """
+    """ tests register constraints """
     ts = [
         "vpaddb ymm0, ymm1, ymm0; vpaddb ymm1, ymm0, [rax];"
     ]

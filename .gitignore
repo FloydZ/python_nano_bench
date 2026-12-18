@@ -4,5 +4,7 @@
 *python_nano_bench.egg-info/
 *__pycache__/
 build/
+dist/
+.ruff_cache/
 
 **/.claude/settings.local.json

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """ setup file """
 
-import os
+import subprocess
 import sys
+from pathlib import Path
 from setuptools import setup
 from setuptools.command.install import install
 from setuptools.command.develop import develop
@@ -12,7 +13,7 @@ from setuptools.command.egg_info import egg_info
 def custom_command():
     """ build the needed `python_nano_bench` package """
     if sys.platform in ['linux']:
-        os.system('./build.sh')
+        subprocess.run(['./build.sh'], cwd=Path(__file__).parent, check=True)
 
 
 class CustomInstallCommand(install):

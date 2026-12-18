@@ -5,7 +5,7 @@ Command-line interface for NanoBench - a wrapper for nanoBench performance measu
 
 import argparse
 import sys
-from typing import List, Union
+from typing import List
 
 from python_nano_bench.nano_bench import NanoBench
 

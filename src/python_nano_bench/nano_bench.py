@@ -11,34 +11,43 @@ from shutil import copyfile
 from subprocess import PIPE, STDOUT, Popen
 from typing import List, Tuple, Union
 
-from opcodes.x86 import read_instruction_set
 from python_nano_bench.constraints import parse_constrains
 
 from .asm import Asm
 from .cpuid.cpuid import CPUID, micro_arch
-from .elevate import Elevate, elevate
+from .elevate import elevate
 
 PFC_START_ASM = '.quad 0xE0B513B1C2813F04'
 PFC_STOP_ASM = '.quad 0xF0B513B1C2813F04'
 
-instruction_set = read_instruction_set()
-
 class NanoBench:
     """ wrapper around ./nanoBench """
 
-    # TODO support more architectures
-    __micro_arch =  ['SNB', 'IVB', 'HSW', 'BDW', 'SKL', 'SKX', 'CLX', 'KBL',
-                     'CFL', 'CNL', 'ADL-P', 'ADL-E']
+    # maps `micro_arch()` names to the nanoBench `configs/cfg_<name>_*.txt` files
     march_translation = {
         'ADL-E' : 'AlderLakeE',
         'ADL-P' : 'AlderLakeP',
+        'BNL' : 'Bonnell',
         'BDW' : 'Broadwell',
         'CLX' : 'CascadeLakeX',
-        'HSM' : 'Broadwell',
-        'ISV' : 'IvyBridhe',
-        'SND' : 'SandyBridge',
+        'CFL' : 'Skylake',
+        'CNL' : 'Skylake',
+        'CON' : 'Core',
+        'GLM' : 'Goldmont',
+        'GLP' : 'GoldmontPlus',
+        'HSW' : 'Haswell',
+        'ICL' : 'IceLake',
+        'IVB' : 'IvyBridge',
+        'KBL' : 'Skylake',
+        'KNL' : 'KnightsLanding',
+        'NHM' : 'Nehalem',
+        'SLM' : 'Silvermont',
+        'SNB' : 'SandyBridge',
         'SKL' : 'Skylake',
         'SKX' : 'SkylakeX',
+        'TGL' : 'TigerLake',
+        'TRM' : 'Tremont',
+        'WSM' : 'Westmere',
     }
 
     def __init__(self, ignore_self_parsed_init=False):
@@ -50,8 +59,6 @@ class NanoBench:
         this class will detect that `rax` is a memory dependency, hence will make sure that 'rax' 
         points to valid memory. But sometimes this is undesired behaviour.
         """
-        self._elevate = Elevate()
-
         # if set to true, all benchmarks will be performed using the kernel
         # mode.
         self.kernel_mode = False
@@ -82,10 +89,9 @@ class NanoBench:
         self._df = False
         self._fixed_counters = False
         self._basic_mode = False
-        self._user = False
 
         # Attributes previously defined outside __init__
-        self.prev_rdpmc = None
+        self.prev_rdpmc = {}
         self.prev_nmi_watchdog = None
 
         # string
@@ -119,23 +125,29 @@ class NanoBench:
         except KeyError:
             print("ERROR could not find your arch, fall back to Zen")
             march = "Zen"
+        configs = Path(__file__).parent / "deps/nanoBench/configs"
+        if (configs / f"cfg_{march}_all_core.txt").exists():
+            return f"./configs/cfg_{march}_all_core.txt"
         return f"./configs/cfg_{march}_all.txt"
-        #return f"deps/nanoBench/configs/cfg_{march}_all_core.txt"
 
     @staticmethod
     def _parse_user_nanobench_output(s: List[str],
                                      remove_zeros: bool=False):
+        """ parses the `name: value [min;max]` lines printed by nanoBench.
+        Lines not matching this format (e.g. additional `-verbose` output)
+        are ignored, as is the optional `[min;max]` suffix of `-range`.
+        :param s: output lines of nanoBench
+        :param remove_zeros: if true, events with a value of 0 are dropped
+        :return dict mapping event name to its (aggregated) value
+        """
         ret = {}
         for line in s:
-            splits = line.split(":")
-            assert len(splits) == 2
-            d = float(splits[1])
-            if remove_zeros:
-                if d > 0.0:
-                    ret[splits[0]] = d
-            else:
-                ret[splits[0]] = d
-
+            m = re.match(r"^(.+?):\s*(-?\d+(?:\.\d+)?)(?:\s*\[.*\])?\s*$", line)
+            if not m:
+                continue
+            d = float(m.group(2))
+            if not remove_zeros or d != 0.0:
+                ret[m.group(1)] = d
         return ret
 
     @staticmethod
@@ -223,7 +235,7 @@ class NanoBench:
             s = [str(a.decode().removesuffix("\n")) for a in s]
 
             # filter a few things
-            s = [a for a in s if not "Note:" in a]
+            s = [a for a in s if "Note:" not in a]
             return True, s
 
     @staticmethod
@@ -368,31 +380,33 @@ class NanoBench:
                           or 1 to enable HT
         :return true/false: if it worked or not
         """
-        if -1 > state > 1:
+        if state not in (0, 1):
             print('either pass 0/1 to disable/enable ht')
             return False
 
-        cmd = ["echo"]
-        if state == 0:
-            cmd.append("off")
-        if state == 1:
-            cmd.append("on")
+        return NanoBench.write_file("/sys/devices/system/cpu/smt/control",
+                                    "on" if state else "off", root=True)
 
-        cmd.append(">")
-        cmd.append("/sys/devices/system/cpu/smt/control")
-        b, _ = NanoBench.run_command(cmd, True)
-        return b
+    @staticmethod
+    def _rdpmc_files() -> List[str]:
+        """ :return the `rdpmc` sysfs files; hybrid CPUs (e.g. Alder Lake)
+            expose separate `cpu_core` and `cpu_atom` PMUs instead of `cpu`.
+        """
+        base = Path("/sys/bus/event_source/devices")
+        if (base / "cpu").is_dir():
+            return [str(base / "cpu/rdpmc")]
+        return [str(base / f"{pmu}/rdpmc") for pmu in ("cpu_core", "cpu_atom")]
 
     def prefix(self) -> bool:
+        """ prepares the system for measurements (like `nanoBench.sh` does):
+        allows `rdpmc` from user space, loads the `msr` module, and disables
+        the iTCO and NMI watchdogs. The previous state is saved and restored
+        by `postfix()`. Needs root.
+        :return True
         """
-        TODO describe
-        :return 
-        """
-        # TODO check if atom/core
-        self.prev_rdpmc = NanoBench.read_file(
-            filename="/sys/bus/event_source/devices/cpu", root=True)
-        NanoBench.write_file(filename="/sys/bus/event_source/devices/cpu",
-                             content="2", root=True)
+        for f in NanoBench._rdpmc_files():
+            self.prev_rdpmc[f] = NanoBench.read_file(f, root=True)
+            NanoBench.write_file(f, "2", root=True)
 
         NanoBench.run_command(["modprobe", "--first-time", "msr"], root=True)
 
@@ -409,110 +423,89 @@ class NanoBench:
         return True
 
     def postfix(self):
+        """ restores the `rdpmc` and NMI watchdog state saved by `prefix()`.
+        Needs root.
+        :return True
         """
-        TODO describe
-        :return 
-        """
-        if self.prev_nmi_watchdog != 0:
+        if self.prev_nmi_watchdog is not None and self.prev_nmi_watchdog.strip() != "0":
             NanoBench.write_file(filename="/proc/sys/kernel/nmi_watchdog",
                                  content=self.prev_nmi_watchdog, root=True)
 
-        NanoBench.write_file(filename="/sys/bus/event_source/devices/cpu",
-                             content=self.prev_rdpmc, root=True)
+        for f, prev in self.prev_rdpmc.items():
+            NanoBench.write_file(f, prev, root=True)
         return True
 
-    def run(self, asm: str, kernel: bool=False) -> bool:
-        """
-        :param asm: valid assembly string
-        :param kernel: t
-        :return 
+    def _build_cmd(self, asm: str, kernel: bool=False) -> List[str]:
+        """ builds the `nanoBench.sh` command line for the given assembly.
+        :param asm: valid assembly string, instructions separated by `;`
+        :param kernel: if true, also pass flags only supported by the kernel module
+        :return the command as a list of arguments
         """
         sasm = asm.split(";")
         sasm, init_asm = Asm.parse(sasm)
         sasm = "; ".join(sasm)
 
-        dir_path = os.path.dirname(os.path.realpath(__file__))
-        cwd = dir_path + "/deps/nanoBench/"
-        cmd = ["bash"]
-        cmd.append("nanoBench.sh")
-        cmd.append("-asm")
-        cmd.append(sasm)
-
-        # add config file
         assert self._config
-        cmd.append("-config")
-        cmd.append(self._config)
+        cmd = ["bash", "nanoBench.sh", "-asm", sasm, "-config", self._config]
 
-        if self._verbose:
-            cmd += ["-verbose"]
-        # note supported by user
-        if kernel:
-            if self._remove_empty_events:
-                cmd += "-remove_empty_events"
+        flags = {
+            "-verbose": self._verbose,
+            "-remove_empty_events": self._remove_empty_events,
+            "-no_mem": self._no_mem,
+            "-range": self._range,
+            "-max": self._max,
+            "-min": self._min,
+            "-median": self._median,
+            "-avg": self._avg,
+            "-no_normalization": self._no_normalization,
+            "-df": self._df,
+            "-fixed_counters": self._fixed_counters,
+            "-basic_mode": self._basic_mode,
+            # only supported by the kernel module
+            "-end_to_end": self._end_to_end and kernel,
+        }
+        cmd += [flag for flag, enabled in flags.items() if enabled]
 
-        if self._no_mem:
-            cmd += ["-no_mem"]
-        if self._range:
-            cmd += ["-range"]
-        if self._max:
-            cmd += ["-max"]
-        if self._min:
-            cmd += ["-min"]
-        if self._median:
-            cmd += ["-median"]
-        if self._avg:
-            cmd += "-avg"
-        if self._alignment_offset:
-            cmd += "-alignment_offset="+str(self._alignment_offset)
-        if self._initial_warm_up_count:
-            cmd += "-initial_warm_up_count="+str(self._initial_warm_up_count)
-        if self._warm_up_count:
-            cmd += "-warm_up_count="+str(self._warm_up_count)
-        if self._n_measurements:
-            cmd += "-n_measurements="+str(self._n_measurements)
-        if self._loop_count:
-            cmd += "-loop_count="+str(self._loop_count)
-        if self._unroll_count:
-            cmd += "-unroll_count="+str(self._unroll_count)
+        values = {
+            "-alignment_offset": self._alignment_offset,
+            "-initial_warm_up_count": self._initial_warm_up_count,
+            "-warm_up_count": self._warm_up_count,
+            "-n_measurements": self._n_measurements,
+            "-loop_count": self._loop_count,
+            "-unroll_count": self._unroll_count,
+            "-usr": int(self._usr),
+            "-os": int(self._os),
+        }
+        cmd += [f"{opt}={val}" for opt, val in values.items() if val]
         if self._cpu != -1:
-            cmd += "-cpu="+str(self._cpu)
-        if self._end_to_end:
-            cmd += "-end_to_end"
-        if self._os:
-            cmd += "-os"
-        if self._usr:
-            cmd += "-usr"
-        if self._no_normalization:
-            cmd += "-no_normalization"
-        if self._df:
-            cmd += "-df"
-        if self._fixed_counters:
-            cmd += "-fixed_counters"
-        if self._basic_mode:
-            cmd += "-basic_mode"
+            cmd.append(f"-cpu={self._cpu}")
 
-        # strings
-        if self._asm_init:
-            t = "-asm_init=\""
-            if len(init_asm) > 0 and not self._ignore_self_parsed_init:
-                t +=init_asm
-            t += self._asm_init + "\""
-            cmd += [t]
+        init = "" if self._ignore_self_parsed_init else init_asm
+        init += self._asm_init
+        if init:
+            cmd += ["-asm_init", init]
+        return cmd
 
-        print(cmd)
-        b, s = NanoBench.run_command(cmd, root=True, cwd=cwd)
-        print(s)
+    def run(self, asm: str, kernel: bool=False) -> dict:
+        """ benchmarks the given assembly with nanoBench. Needs root.
+        :param asm: valid assembly string, instructions separated by `;`
+        :param kernel: if true, also pass flags only supported by the kernel module
+        :return dict mapping each performance event to its measured value,
+            empty if the command failed.
+        """
+        cwd = os.path.join(os.path.dirname(os.path.realpath(__file__)), "deps/nanoBench")
+        b, s = NanoBench.run_command(self._build_cmd(asm, kernel), root=True, cwd=cwd)
         if not b:
-            return False
+            return {}
 
-        # TODO the verbose and range flag do alter the output format,
         data = NanoBench._parse_user_nanobench_output(s, self._remove_empty_events)
         pprint.pprint(data)
-        return True
+        return data
 
     def config(self, march: str):
-        """
-        :param march: must be in 
+        """ selects the nanoBench performance-counter config file.
+        :param march: a key of `NanoBench.march_translation` (e.g. "SKL");
+            unknown values fall back to Zen.
         """
         self._config = self._get_cpu_configuration_path(march)
 
@@ -604,7 +597,7 @@ class NanoBench:
         """If 1, counts events at a privilege level greater than 0. 
         NOTE: only for user
         """
-        self._user = True
+        self._usr = True
         return self
 
     def os(self) -> 'NanoBench':
@@ -662,12 +655,8 @@ class NanoBench:
         if isinstance(c, str):
             c = [c]
 
-        init_asm = []
         for constr in c:
-            t = parse_constrains(constr)
-            init_asm += t
-
-        self._asm_init += "".join(t)
+            self._asm_init += "".join(parse_constrains(constr))
         return self
 
 

@@ -347,7 +347,7 @@ def micro_arch(cpu):
             return "SKX"
         return "CLX"
     if (vi.displ_family, vi.displ_model) in [(0x06, 0x8E), (0x06, 0x9E)]:
-        # TODO: not sure if this is correct
+        # steppings <= 9 are Kaby Lake, newer ones Coffee/Whiskey/Comet Lake
         if vi.stepping <= 0x9:
             return "KBL"
         return "CFL"
