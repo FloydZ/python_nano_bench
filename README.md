@@ -128,38 +128,13 @@ python-nano-bench --asm "ADD RAX, RBX; ADD RBX, RAX" --verbose --min --constrain
 # or: python -m python_nano_bench.cli ...
 ```
 
-#### CLI Options
-
-```
-usage: cli.py [-h] -a ASM [-c CONFIG] [--ignore-self-parsed-init] [-k]
-              [--user-mode] [-v] [--remove-empty-events] [--no-mem] [--range]
-              [--max] [--min] [--median] [--avg] [--alignment-offset ALIGNMENT_OFFSET]
-              [--initial-warm-up-count INITIAL_WARM_UP_COUNT]
-              [--warm-up-count WARM_UP_COUNT] [--n-measurements N_MEASUREMENTS]
-              [--loop-count LOOP_COUNT] [--unroll-count UNROLL_COUNT]
-              [--cpu CPU] [--end-to-end] [--os] [--usr] [--no-normalization]
-              [--df] [--fixed-counters] [--basic-mode]
-              [--constraint CONSTRAINT] [--asm-init ASM_INIT]
-              [--set-ht {0,1}]
-```
-
-Key options:
-- `-a, --asm`: Assembly code to benchmark (required)
-- `-c, --config`: CPU architecture to use for configuration
-- `-k, --kernel-mode`: Run benchmark in kernel mode
-- `-v, --verbose`: Output results of all performance counter readings
-- `--constraint`: Register constraints (can be specified multiple times)
-- `--set-ht`: Control HyperThreading (0 to disable, 1 to enable)
-
-For a complete list of options, run `python-nano-bench --help`
-
 ### llvm-exegesis
 
 ```python
 from python_nano_bench.exegesis import Exegesis
 
 e = Exegesis()
-e.opcode("ADD64rr", mode="inverse_throughput")            # single LLVM opcode
+e.opcode("ADD64rr", mode="inverse_throughput")               # single LLVM opcode
 e.snippet(["add rax, rbx"], registers={"rax": 1, "rbx": 2})  # custom code
 e.all_events("latency")                                      # all opcodes (slow)
 e.analysis("benchmarks.yaml", filt="reg-only")               # cluster recorded results
