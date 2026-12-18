@@ -40,6 +40,7 @@ python_nano_bench = ["deps/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]
 markers = ["hardware: needs root and a supported x86 CPU (runs nanoBench)"]
 
 [tool.ruff]

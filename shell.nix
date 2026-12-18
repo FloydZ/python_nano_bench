@@ -24,6 +24,8 @@ let
     pythonPackages.numpy
     pythonPackages.pytest
     pythonPackages.pylint
+    pythonPackages.lark
+    pythonPackages.pyyaml
     pythonPackages.pycparser
     pythonPackages.sphinx
 
