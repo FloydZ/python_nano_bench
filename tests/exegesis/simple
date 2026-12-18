@@ -1,0 +1,3 @@
+# LLVM-EXEGESIS-DEFREG XMM2 42
+vpaddq       %xmm2, %xmm2, %xmm3
+vpaddq       %xmm3, %xmm2, %xmm3

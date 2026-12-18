@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+""" root command executor: runs commands received over a local socket as root """
+
 import json
 from multiprocessing.connection import Listener
 import threading
@@ -18,8 +20,8 @@ class RootCommandExecutor(threading.Thread):
         self._stop_event = threading.Event()
 
     def run(self):
-        """
-        TODO
+        """ accepts a single client connection and executes every received
+        JSON-encoded command (a list of strings) until the client disconnects.
         """
         tid = threading.get_native_id()
         print(f"[Server: {tid}] start ")
@@ -50,6 +52,7 @@ class RootCommandExecutor(threading.Thread):
         listener.close()
 
     def stop(self):
+        """ requests the executor thread to stop """
         self._stop_event.set()
 
 

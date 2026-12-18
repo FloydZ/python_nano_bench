@@ -10,7 +10,6 @@ if sys.platform.startswith("win"):
     from .windows import elevate as _elevate
 else:
     from .posix import elevate as _elevate
-    from .posix import Elevate
 
 
 def elevate(show_console=True, graphical=False):

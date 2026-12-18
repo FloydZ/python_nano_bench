@@ -74,11 +74,12 @@ def elevate(_=True, graphical=False):
             if e.errno != errno.ENOENT or args[0] == "sudo":
                 raise
 
-#TODO remove
-class Elevate():
-    pass
-
 def worker_send_command_blocking(cmd: List[str]):
+    """ sends `cmd` to a running `RootCommandExecutor` (see `posix_loop.py`)
+    and waits for its reply.
+    :param cmd: a single command represented as a list of strings
+    :return the reply of the executor
+    """
     conn = Client(ADDRESS, authkey=AUTHKEY)
     print("[Client] Connected to server.")
     msg = json.dumps(cmd)
@@ -87,7 +88,7 @@ def worker_send_command_blocking(cmd: List[str]):
     reply = conn.recv()
     print(f"[Client] recv: {reply}.")
     conn.close()
-    print(f"[Client] closed")
+    print("[Client] closed")
     return reply
 
 

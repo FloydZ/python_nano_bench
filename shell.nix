@@ -1,8 +1,8 @@
 with import <nixpkgs> { };
 { pkgs ? import <nixpkgs> { } }:
 let 
-  myPython = pkgs.python311;
-  pythonPackages = pkgs.python311Packages;
+  myPython = pkgs.python3;
+  pythonPackages = pkgs.python3Packages;
   pythonWithPkgs = myPython.withPackages (pythonPkgs: with pythonPkgs; [
     ipython
     pip
@@ -11,12 +11,21 @@ let
     wheel
   ]);
 
+  #cllvm = llvmPackages.llvm.overrideAttrs (oldAttrs: rec {
+  #  cmakeFlags = oldAttrs.cmakeFlags ++ [
+  #    "-DLLVM_ENABLE_LIBPFM"
+  #  ];
+  #  doCheck = false;
+  #});
+
   # add the needed packages here
   extraBuildInputs = with pkgs; [
     myPython
     pythonPackages.numpy
     pythonPackages.pytest
     pythonPackages.pylint
+    pythonPackages.lark
+    pythonPackages.pyyaml
     pythonPackages.pycparser
     pythonPackages.sphinx
 
@@ -25,6 +34,9 @@ let
     clang 
     gnumake
     cmake
+    #cllvm
+    llvm_20
+    libpfm
 
     # needed for nanoBench
     autoconf
@@ -36,8 +48,8 @@ let
 
     # dev
     ruff
-    jetbrains.pycharm-community
-  ] ++ (lib.optionals pkgs.stdenv.isLinux ([
+    # jetbrains.pycharm-community
+  ] ++ (lib.optionals pkgs.stdenv.hostPlatform.isLinux ([
     ]));
 
   buildInputs  = with pkgs; [
